@@ -1,6 +1,6 @@
 ---
 name: site-security-audit
-description: Review defensive controls for an authorized web app, API, repository, PR, CI pipeline, container, or AI agent/MCP configuration. Use for security reviews, release readiness, or interpreting existing scanner reports and sanitized HTTP evidence. Return prioritized, evidence-backed recommendations. Make fixes only when requested.
+description: Review defensive controls and SOC 2 readiness for an authorized web app, API, repository, PR, CI pipeline, container, or AI agent/MCP configuration. Use for security reviews, release readiness, SOC 2–aligned policy/control gap assessments, or interpreting existing scanner reports and sanitized HTTP evidence. Return prioritized, evidence-backed recommendations. Make fixes only when requested.
 ---
 
 # Site security audit
@@ -26,8 +26,23 @@ Prefer existing CI results tied to the revision. Record tool version, configurat
 
 - **Repository:** Review static gates and ratchet exceptions, including owner, rationale and review date. Never raise baselines or silently suppress alerts.
 - **Code and secrets:** Use redacted Gitleaks summaries and existing Bandit or Semgrep reports. Separate current-tree, history and generated-file coverage. A match alone is a lead. Keep raw artifacts out of tickets and chat.
-- **Dependencies and images:** Compare lockfiles, deployed image digests and inventory with existing npm audit, pip-audit or Trivy results. Separate production, build and development exposure. Record affected and fixed versions from vendor advisories. Prioritize known exploitation using CISA KEV alongside deployment context. Absence from KEV does not establish safety.
+- **Dependencies and images:** Compare lockfiles, deployed image digests and inventory with existing npm audit, pip-audit, OSV-Scanner or Trivy results. Separate production, build and development exposure. Record affected and fixed versions from vendor advisories. Prioritize known exploitation using CISA KEV alongside deployment context. Absence from KEV does not establish safety.
 - **Execution:** For requested validation use reviewed project gates in a disposable, least-privileged environment with synthetic fixtures. Use approved pinned tools. Avoid shared Python/conda changes, automatic package fixes, new logins and unsolicited service enrollment. If a tool is unavailable, record the gap and continue with available evidence.
+
+### Recommended zero-subscription audit toolbox (ephemeral / read-only)
+
+Use only tools already approved/installed or ephemeral runners (`uvx`, `npx`) without modifying shared environments:
+
+| Layer | Tool / Command | Purpose |
+| --- | --- | --- |
+| GitHub governance & change management (`CC7.1`/`CC8.1`) | `gh api repos/<owner>/<repo> --jq '{private, security_and_analysis}'` and `gh api repos/<owner>/<repo>/rulesets` | Verify branch rulesets, bypass actors, Dependabot, secret scanning, and push protection. |
+| CI workflow supply chain (`A03`/`CC8.1`) | Static scan of `.github/workflows/*.yml` | Check minimal `permissions:`, immutable 40-char SHA pinning on `uses:`, and `pull_request` isolation from `self-hosted` runners. |
+| Python SAST (`A05`/`CC7.1`) | `uvx --python 3.12 bandit -r <path> -ll -ii --exclude tests` | Catch unsafe deserialization, XML/archive parsing, `shell=True`, weak hashes, and SQL string building (match repo Python version so AST parsing skips 0 files). |
+| Multi-language SAST | `semgrep --config auto` (OSS rules) | Cross-language taint and framework security rules without an account. |
+| Secrets & git history (`CC6.1`) | `gitleaks detect --no-banner --redact` | Detect committed tokens/keys across git history with redacted output. |
+| Dependency CVEs & SBOM (`A03`/`CC7.1`) | `npm audit --omit=dev` & `npm audit`; `uvx pip-audit`; `osv-scanner --lockfile=...`; `syft . -o cyclonedx-json` | Separate production vs dev CVEs across JS, Python, and polyglot lockfiles; generate SBOMs for vendor/enterprise questionnaires. |
+| Containers & IaC (`A02`/`CC6.6`) | `trivy fs .` or `trivy image <digest>`; `caddy validate` | Flag OS/package CVEs, `privileged: true`, root containers, and reverse-proxy syntax/config drift. |
+| Edge headers & TLS (`ASVS`) | Sanitized `curl -sI` + TLS report (e.g., `testssl.sh` / SSL Labs / operator cert check) | Verify HTML headers (`CSP`, `X-Frame-Options`, `Permissions-Policy`), HSTS, cert validity, and minimum accepted TLS version. |
 
 ## 4. Verify applicable promises
 
@@ -45,6 +60,22 @@ Use [OWASP Top 10:2025](https://owasp.org/Top10/2025/) for risk categories and [
 | Integrity (A08) | Verified release provenance, trusted update channels, authenticated webhooks with freshness checks and safe deserialization. |
 | Logging and alerting (A09) | Redacted security events, retention and access controls, actionable alerts and a named response owner. |
 | Exceptional conditions (A10) | Missing configuration and dependency failures deny privileged actions safely. Partial writes roll back, retries are bounded and user-facing errors omit internals. |
+
+### SOC 2 readiness lens (AICPA Trust Services Criteria)
+
+When asked to assess **SOC 2 readiness** (building SOC 2–aligned controls and lightweight policies without claiming formal CPA attestation), map technical and policy evidence to these criteria and explicitly separate **implemented controls**, **documented policies**, and **unverified runtime/org controls**:
+
+| Criteria | Domain | Evidence to verify |
+| --- | --- | --- |
+| **CC1 / CC2** | Control environment & communication | `SECURITY.md`, named security owner, customer-facing security/data-handling overview. |
+| **CC3** | Risk assessment | Point-in-time security audit baseline and recurring review cadence (e.g., quarterly/semi-annual). |
+| **CC4 / CC5** | Monitoring & control activities | Automated CI static gates, downward-only ratchet baselines, periodic review of exceptions and access. |
+| **CC6** | Logical & physical access | Individual user accounts (no shared customer logins), MFA on cloud/code/admin systems, RBAC/least privilege, documented offboarding & key revocation, TLS & encryption at rest. |
+| **CC7** | System operations & detection | Dependabot/CVE scanning, secret scanning/push protection, health/error alerting, redacted audit logs for mutating actions, written Incident Response Runbook with breach notification SLA. |
+| **CC8** | Change management | Active branch protection/rulesets (0 bypass actors), PR review & required CI checks before deploy, serialized CI/CD releases (no ad-hoc production edits), pinned workflow actions. |
+| **CC9** | Risk mitigation & vendors | Subprocessor inventory (cloud, GPU, AI/LLM, payment, email, auth vendors) with data types sent, DPA/zero-training terms, and periodic review. |
+| **A1** | Availability (when in scope) | Health watchdogs, automated offsite database/state backups, RPO/RTO targets, and recorded restore tests. |
+| **C1** | Confidentiality (when in scope) | Tenant isolation, documented data retention & automated disposal/purge (verify enabled in production, not defaulted off), explicit AI/training opt-out guarantees. |
 
 ### Browser and API evidence
 
@@ -72,4 +103,5 @@ Lead with the most consequential supported conclusion. If evidence is insufficie
 
 - [OWASP HTTP Headers](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html) and [Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 - [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use) and [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
+- [AICPA Trust Services Criteria (SOC 2)](https://www.aicpa-cima.com/resources/landing/system-and-organization-controls-soc-suite-of-services)
 - [MCP security best practices](https://modelcontextprotocol.io/specification/latest/basic/security_best_practices) and [OWASP GenAI](https://genai.owasp.org/)
